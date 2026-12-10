@@ -1,6 +1,9 @@
 {
   "format": 1,
-  "title": { "en": "Linus's dsh plugins", "zh": "Linus 的 dsh 插件" },
+  "title": {
+    "en": "Linus's dsh plugins",
+    "zh": "Linus 的 dsh 插件"
+  },
   "description": {
     "en": "Prompt enhancement plugin for the dsh web composer.",
     "zh": "dsh 网页输入框的提示词增强插件。"
@@ -8,7 +11,10 @@
   "plugins": [
     {
       "name": "dsh-prompt-auto-enhancer",
-      "title": { "en": "Prompt Auto Enhancer", "zh": "提示词自动增强" },
+      "title": {
+        "en": "Prompt enhancer",
+        "zh": "提示词增强"
+      },
       "description": {
         "en": "Adds an Enhance Prompt button to the dsh web composer. Rewrites your draft into a clearer, more specific, structured prompt with preview, edit, replace and send. Uses the harness default model and preserves the original draft.",
         "zh": "在 dsh 网页版输入框加入「增强提示词」按钮，用当前模型把草稿改写成更清晰、具体、结构化的提示词，支持预览、编辑、替换与发送；原草稿始终保留。"
@@ -22,11 +28,11 @@
       "versions": [
         {
           "version": "0.2.0",
-          "publishTimestamp": 1796871759,
+          "publishTimestamp": 1796884199,
           "source": {
             "type": "git",
             "url": "https://github.com/linus-code/dsh-prompt-auto-enhancer",
-            "commit": "3b118b70730665416b7dac61c77808d97eeb216d"
+            "commit": "8a7df22951d33dbde27ce6cba23dd93869d4d177"
           },
           "engines": {
             "dsh": ">=0.2.2-rc.5 <0.3.0"
