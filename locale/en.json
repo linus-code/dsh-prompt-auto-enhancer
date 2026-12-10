@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt enhancer",
+    "description": "Adds an Enhance prompt button to the dsh web composer. Rewrites the draft into a clearer, more specific, structured prompt with the harness model, then lets you preview, edit, replace, or send it. The original draft is kept.",
+    "detail": "docs/DETAIL.md"
+  }
+}

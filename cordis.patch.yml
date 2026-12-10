@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-prompt-enhancer
+      name: 'dsh-prompt-auto-enhancer'
