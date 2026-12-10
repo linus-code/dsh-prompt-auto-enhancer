@@ -1,9 +1,49 @@
 /** Browser half：在 dsh 输入框工具行注入「增强提示词」按钮 + 预览浮层。 */
 import * as React from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 
 const ROUTE = 'api/prompt-enhancer/enhance'
+const NS = 'dsh-prompt-enhancer'
+
+/** 插件自有字典；zh 作兜底，老宿主未注入 t 时仍能显示中文。 */
+type Vars = Record<string, string | number>
+const DICT: Record<'zh' | 'en', Record<string, string>> = {
+  zh: {
+    trigger: '增强', triggerBusy: '增强中…', triggerAria: '增强提示词',
+    titleBusy: '会话正在处理中，暂时无法替换草稿；处理完即可增强',
+    titleLoading: '正在生成增强结果…',
+    titleEmpty: '增强提示词：先在输入框写点内容',
+    titleReady: '增强提示词：让内容更清晰、具体、结构化',
+    toastEmpty: '输入框还是空的，先写点内容再点增强',
+    panelAria: '增强提示词预览', headTitle: '增强提示词', headLoading: '生成中…',
+    bodyLoading: '正在改写草稿，原输入不会被修改…',
+    textareaAria: '增强后的提示词（可编辑）',
+    meta: '原文 {a} 字符 · 增强后 {b} 字符 · 可直接编辑后替换或发送',
+    warning: '结果较长，已保留已生成部分；如需更完整，可精简原文后重新生成。',
+    send: '发送增强结果', replace: '替换原输入', retry: '重试', regenerate: '重新生成', cancel: '取消',
+    errHttp: '增强失败（HTTP {status}）', errEmpty: '增强结果为空，请重试', errPrefix: '增强失败：{message}',
+  },
+  en: {
+    trigger: 'Enhance', triggerBusy: 'Enhancing…', triggerAria: 'Enhance prompt',
+    titleBusy: 'A session is processing — the draft cannot be replaced until it finishes',
+    titleLoading: 'Generating an enhanced result…',
+    titleEmpty: 'Enhance prompt: write something in the composer first',
+    titleReady: 'Enhance prompt: make it clearer, more specific, more structured',
+    toastEmpty: 'The composer is empty — write something before enhancing',
+    panelAria: 'Enhanced prompt preview', headTitle: 'Enhance prompt', headLoading: 'Generating…',
+    bodyLoading: 'Rewriting the draft; your original input is untouched…',
+    textareaAria: 'Enhanced prompt (editable)',
+    meta: '{a} chars original · {b} chars enhanced · edit before replacing or sending',
+    warning: 'Result was long — the generated part is kept. Shorten the original and retry for a fuller result.',
+    send: 'Send enhanced', replace: 'Replace input', retry: 'Retry', regenerate: 'Regenerate', cancel: 'Cancel',
+    errHttp: 'Enhancement failed (HTTP {status})', errEmpty: 'Enhancement returned empty — please retry', errPrefix: 'Enhancement failed: {message}',
+  },
+}
+type T = (key: string, vars?: Vars) => string
+function makeFallback(locale: string): T {
+  const dict = DICT[locale === 'en' ? 'en' : 'zh']
+  return (key, vars) => (dict[key] ?? DICT.zh[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => String(vars?.[k] ?? ''))
+}
 
 type Status = 'loading' | 'ready' | 'error'
 interface ViewState {
@@ -52,7 +92,7 @@ const s = {
   textarea: {
     boxSizing: 'border-box', width: '100%', minHeight: 160, maxHeight: '46vh', resize: 'vertical',
     padding: 10, borderRadius: 8, fontFamily: 'inherit', fontSize: 14, lineHeight: 1.6,
-    color: 'inherit', background: 'var(--dsw-specific-input-minor, rgba(128,128,128,.08))',
+    color: 'inherit', background: 'var(--dsw-alias-bg-base, transparent)',
     border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.28))', outline: 'none',
   } as React.CSSProperties,
   meta: { marginTop: 8, fontSize: 11, opacity: .65 } as React.CSSProperties,
@@ -72,6 +112,9 @@ const s = {
     borderColor: 'transparent',
   } as React.CSSProperties,
   loading: { fontSize: 11, opacity: .7 } as React.CSSProperties,
+  panelDown: {
+    top: 'calc(100% + 10px)', bottom: 'auto',
+  } as React.CSSProperties,
 }
 
 function Sparkle() {
@@ -95,9 +138,10 @@ function toast(anchor: HTMLElement, lift: HTMLElement | null, text: string): voi
   const base: Partial<CSSStyleDeclaration> = {
     position: 'fixed', zIndex: '10001',
     padding: '6px 10px', borderRadius: '8px',
-    font: '12px/1.45 inherit', whiteSpace: 'nowrap', textAlign: 'left',
+    font: '12px/1.45 inherit', whiteSpace: 'normal', textAlign: 'left',
+    maxWidth: 'calc(100vw - 16px)',
     background: 'var(--dsw-specific-input-major, #fff)',
-    color: 'var(--dsw-alias-text-primary, #111)',
+    color: 'var(--dsw-alias-label-primary, currentColor)',
     border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.32))',
     boxShadow: 'var(--dsw-elevation-soft, 0 8px 24px rgba(0,0,0,.18))',
     pointerEvents: 'none', opacity: '0', transition: 'opacity .16s ease',
@@ -140,9 +184,12 @@ interface Props {
   }
   /** 老宿主可能不提供；仅用于可选的会话上下文，缺失时增强照常工作。 */
   sessionId?: string
+  /** 框架按 slot 的 locale:NS 注入；缺失时用中文兜底。 */
+  t?: T
 }
 
-function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
+function PromptEnhancer({ useInput, inputActions, sessionId, t }: Props) {
+  const tr: T = React.useMemo(() => t ?? makeFallback('zh'), [t])
   const draft = String(useInput(state => state.draft) ?? '')
   const phase = String(useInput(state => state.phase) ?? 'plain')
   const [view, setView] = React.useState<ViewState>(CLOSED)
@@ -150,7 +197,8 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
   const mounted = React.useRef(true)
   const wrapRef = React.useRef<HTMLDivElement | null>(null)
   const triggerRef = React.useRef<HTMLButtonElement | null>(null)
-  const [box, setBox] = React.useState<{ dx: number; lift: number; width: number; maxHeight: number } | null>(null)
+  const [box, setBox] = React.useState<{ dx: number; lift: number; width: number; maxHeight: number; placement: 'up' | 'down' } | null>(null)
+  const returnFocusRef = React.useRef<HTMLElement | null>(null)
 
   // 浮层挂在按钮所在的行内，若只按“按钮上方”定位会压住输入框正文。
   // 这里测量输入框卡片的实际位置，把浮层整体抬到卡片顶部之上，并居中于卡片。
@@ -167,9 +215,13 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
       const centered = c.left + c.width / 2 - width / 2
       const dx = Math.min(Math.max(centered - w.left, 12 - w.left), viewportW - 12 - width - w.left)
       const lift = Math.round(w.top - c.top) + 10
-      // 卡片贴近视口顶部时压缩浮层高度，避免超出屏幕
-      const maxHeight = Math.max(200, Math.min(window.innerHeight * 0.7, c.top - 24))
-      setBox({ dx: Math.round(dx), lift, width: Math.round(width), maxHeight: Math.round(maxHeight) })
+      // 优先向上弹出；上方空间不足（<240px）时改为向下弹出，避免浮层顶部超出视口且无法滚动到。
+      const above = c.top - 24
+      const below = window.innerHeight - c.bottom - 24
+      const placement: 'up' | 'down' = above >= 240 || above >= below ? 'up' : 'down'
+      const room = placement === 'up' ? above : below
+      const maxHeight = Math.max(120, Math.min(window.innerHeight * 0.7, room))
+      setBox({ dx: Math.round(dx), lift, width: Math.round(width), maxHeight: Math.round(maxHeight), placement })
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -194,6 +246,8 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
   }
 
   const run = React.useCallback(async (text: string) => {
+    // 记录打开前的焦点，关闭浮层后归还，避免键盘用户焦点丢失。
+    if (!view.open) returnFocusRef.current = document.activeElement as HTMLElement | null
     controller.current?.abort()
     const active = new AbortController()
     controller.current = active
@@ -207,8 +261,8 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
         signal: active.signal,
       })
       const data = await response.json() as { enhanced?: string; error?: { message?: string }; model?: { provider: string; model: string }; truncated?: boolean }
-      if (!response.ok) throw new Error(data?.error?.message ?? `增强失败（HTTP ${response.status}）`)
-      if (typeof data.enhanced !== 'string' || data.enhanced.trim() === '') throw new Error('增强结果为空，请重试')
+      if (!response.ok) throw new Error(data?.error?.message ?? tr('errHttp', { status: response.status }))
+      if (typeof data.enhanced !== 'string' || data.enhanced.trim() === '') throw new Error(tr('errEmpty'))
       update({
         status: 'ready',
         enhanced: data.enhanced,
@@ -218,13 +272,16 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
     } catch (error) {
       if (active.signal.aborted) return
       const message = error instanceof Error ? error.message : String(error)
-      update({ status: 'error', error: `增强失败：${message}` })
+      update({ status: 'error', error: tr('errPrefix', { message }) })
     }
-  }, [sessionId])
+  }, [sessionId, view.open, tr])
 
   const close = () => {
     controller.current?.abort()
     setView(CLOSED)
+    const target = returnFocusRef.current
+    returnFocusRef.current = null
+    if (target && document.contains(target)) target.focus()
   }
 
   const applyToDraft = (send: boolean) => {
@@ -241,23 +298,26 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
   const loading = view.open && view.status === 'loading'
   const disabled = busy || loading
   const title = busy
-    ? '会话正在处理中，暂时无法替换草稿；处理完即可增强'
+    ? tr('titleBusy')
     : loading
-      ? '正在生成增强结果…'
+      ? tr('titleLoading')
       : draft.trim() === ''
-        ? '增强提示词：先在输入框写点内容'
-        : '增强提示词：让内容更清晰、具体、结构化'
+        ? tr('titleEmpty')
+        : tr('titleReady')
 
   // 键盘绑定挂在 document 上：加载态没有 textarea 抢焦点，焦点还在触发按钮上，
   // 挂在浮层 div 上的 onKeyDown 收不到 Esc / Ctrl+Enter。
   React.useEffect(() => {
     if (!view.open) return
     const onKeyDown = (event: KeyboardEvent) => {
+      // 只拦截焦点确实在浮层内的按键；焦点在主输入框等外部时放行给 dsh 自身快捷键。
+      const target = event.target as Node | null
+      const inside = target !== null && wrapRef.current !== null && wrapRef.current.contains(target)
+      if (!inside) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        controller.current?.abort()
-        setView(CLOSED)
+        close()
         return
       }
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && view.status === 'ready') {
@@ -279,7 +339,7 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
     const text = draft.trim()
     if (text === '') {
       const card = wrapRef.current?.closest('[data-composer-card]') as HTMLElement | null
-      if (triggerRef.current) toast(triggerRef.current, card, '输入框还是空的，先写点内容再点增强')
+      if (triggerRef.current) toast(triggerRef.current, card, tr('toastEmpty'))
       focusComposer(wrapRef.current)
       return
     }
@@ -293,43 +353,46 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
       style: { ...s.trigger, ...(disabled ? s.triggerBusy : {}) },
       disabled,
       title,
-      'aria-label': '增强提示词',
+      'aria-label': tr('triggerAria'),
       'aria-busy': loading,
       onMouseDown: (e: React.MouseEvent) => e.stopPropagation(),
       onClick,
-    }, React.createElement(Sparkle), loading ? '增强中…' : '增强'),
+    }, React.createElement(Sparkle), loading ? tr('triggerBusy') : tr('trigger')),
 
     view.open && React.createElement('div', {
       style: box === null ? { ...s.panel, visibility: 'hidden' } : {
-        ...s.panel, left: box.dx, bottom: `calc(100% + ${box.lift}px)`,
+        ...s.panel, left: box.dx,
+        ...(box.placement === 'down'
+          ? s.panelDown
+          : { bottom: `calc(100% + ${box.lift}px)` }),
         width: box.width, maxHeight: box.maxHeight,
       },
       role: 'dialog',
-      'aria-label': '增强提示词预览',
+      'aria-label': tr('panelAria'),
       onMouseDown: (e: React.MouseEvent) => e.stopPropagation(),
       onClick: (e: React.MouseEvent) => e.stopPropagation(),
     },
       React.createElement('div', { style: s.head },
-        React.createElement('span', { style: s.title }, '增强提示词'),
-        loading && React.createElement('span', { style: s.loading }, '生成中…'),
+        React.createElement('span', { style: s.title }, tr('headTitle')),
+        loading && React.createElement('span', { style: s.loading }, tr('headLoading')),
         view.model !== '' && React.createElement('span', { style: s.badge }, view.model),
       ),
       React.createElement('div', { style: s.body },
-        view.status === 'loading' && React.createElement('div', { style: s.meta }, '正在改写草稿，原输入不会被修改…'),
+        view.status === 'loading' && React.createElement('div', { style: s.meta }, tr('bodyLoading')),
         view.status === 'error' && React.createElement('div', { style: s.error, role: 'alert' }, view.error),
         view.status === 'ready' && React.createElement(React.Fragment, null,
           React.createElement('textarea', {
             style: s.textarea,
             value: view.enhanced,
-            'aria-label': '增强后的提示词（可编辑）',
+            'aria-label': tr('textareaAria'),
             autoFocus: true,
             onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => update({ enhanced: e.target.value }),
           }),
           React.createElement('div', { style: s.meta },
-            `原文 ${view.original.length} 字符 · 增强后 ${view.enhanced.length} 字符 · 可直接编辑后替换或发送`,
+            tr('meta', { a: view.original.length, b: view.enhanced.length }),
           ),
           view.truncated && React.createElement('div', { style: s.warning, role: 'status' },
-            '结果较长，已保留已生成部分；如需更完整，可精简原文后重新生成。',
+            tr('warning'),
           ),
         ),
       ),
@@ -338,29 +401,43 @@ function PromptEnhancer({ useInput, inputActions, sessionId }: Props) {
           type: 'button', style: { ...s.btn, ...s.primary },
           disabled: view.status !== 'ready' || view.enhanced.trim() === '',
           onClick: () => applyToDraft(true),
-        }, '发送增强结果'),
+        }, tr('send')),
         React.createElement('button', {
           type: 'button', style: s.btn,
           disabled: view.status !== 'ready' || view.enhanced.trim() === '',
           onClick: () => applyToDraft(false),
-        }, '替换原输入'),
+        }, tr('replace')),
         React.createElement('button', {
           type: 'button', style: s.btn,
           disabled: view.status === 'loading',
           onClick: () => { void run(view.original) },
-        }, view.status === 'error' ? '重试' : '重新生成'),
-        React.createElement('button', { type: 'button', style: s.btn, onClick: close }, '取消'),
+        }, view.status === 'error' ? tr('retry') : tr('regenerate')),
+        React.createElement('button', { type: 'button', style: s.btn, onClick: close }, tr('cancel')),
       ),
     ),
   )
 }
 
-export const inject = ['slots']
+export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
-  ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+  // 这两个服务由 dsh 宿主在运行时注入；独立仓库类型检查没有宿主包，用窄断言消除噪音。
+  const host = ctx as unknown as {
+    locale?: { register(ns: string, lang: string, dict: Record<string, string>): () => void }
+    slots: {
+      inject(name: string, factory: () => unknown): void
+      register(spec: Record<string, unknown>, component: unknown): void
+    }
+  }
+  // 注册插件自有字典；框架按 slot 的 locale:NS 注入 t，文案随语言切换实时更新。
+  if (host.locale?.register) {
+    ctx.effect(() => host.locale!.register(NS, 'zh', DICT.zh))
+    ctx.effect(() => host.locale!.register(NS, 'en', DICT.en))
+  }
+  host.slots.inject('conversation.input.right', () => host.slots.register({
     name: 'conversation.input.right',
     id: 'dsh-prompt-enhancer',
     order: 50,
+    locale: NS,
   }, PromptEnhancer))
 }

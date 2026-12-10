@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_SYSTEM_PROMPT, buildConversationContext, buildSystemPrompt, buildUserMessage,
-  normalizeEnhancedText, preferOutcome, validateEnhanceRequest, type ValidRequest,
+  normalizeEnhancedText, preferOutcome, validateEnhanceRequest, type ValidRequest, type StreamChoice,
 } from './fragment'
 
 export const name = 'dsh-prompt-enhancer'
@@ -60,19 +60,14 @@ interface LlmChunk {
   reason?: { kind?: string; failure?: { code?: string; message?: string } }
 }
 
-interface StreamOutcome {
-  raw: string
-  finishKind: string | undefined
-  finishCode: string | undefined
-  finishMessage: string | undefined
-  sawToolCall: boolean
-}
-
 /**
  * 读一次模型流。用 iterator + abort 竞速，保证上游迟迟不吐字时超时也能生效；
  * 超时后主动关闭迭代器，避免连接悬挂。纯文本块才计入结果。
  */
-async function readStream(stream: AsyncIterable<LlmChunk>, signal: AbortSignal): Promise<StreamOutcome> {
+async function readStream(stream: AsyncIterable<LlmChunk>, signal: AbortSignal): Promise<StreamChoice> {
+  // 预置 abort 时提前退出：否则下面同步 reject 的 aborted 承诺无人消费，
+  // 会成为 unhandledRejection（Node 22/24 默认使进程退出）。
+  signal.throwIfAborted()
   const iterator = stream[Symbol.asyncIterator]()
   let onAbort: (() => void) | undefined
   const aborted = new Promise<never>((_, reject) => {
@@ -84,8 +79,10 @@ async function readStream(stream: AsyncIterable<LlmChunk>, signal: AbortSignal):
     if (signal.aborted) onAbort()
     else signal.addEventListener('abort', onAbort, { once: true })
   })
+  // 始终挂一个 handler：即便调用方在竞速前就抛出，也不会产生未处理的拒绝。
+  void aborted.catch(() => {})
 
-  const outcome: StreamOutcome = {
+  const outcome: StreamChoice = {
     raw: '', finishKind: undefined, finishCode: undefined, finishMessage: undefined, sawToolCall: false,
   }
   let sawDelta = false
@@ -171,7 +168,6 @@ export function apply(ctx: Context, config: Config): void {
         return json({ error: { code: failure.code, message: failure.message } }, 400)
       }
 
-      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(config.timeoutMs)])
       try {
         const llm = ctx.get('llm') as { stream?: (options: unknown) => AsyncIterable<LlmChunk> }
         if (typeof llm?.stream !== 'function') {
@@ -198,45 +194,59 @@ export function apply(ctx: Context, config: Config): void {
 
         const budget = Math.max(1, config.maxTokens)
         const retryBudget = Math.min(budget * 2, 16384)
+        // 请求级记住上游是否支持显式推理预算，避免重试时反复加回已知不支持的字段。
+        const effortSupported = { value: true }
 
-        const call = (withEffort: boolean, maxTokens: number): AsyncIterable<LlmChunk> => llm.stream!({
-          provider,
-          model,
-          ...withEffort && effort !== undefined ? { reasoningEffort: effort } : {},
-          messages,
-          system,
-          temperature: config.temperature,
-          maxTokens,
-          purpose: 'prompt-enhancer/enhance',
-          signal,
-        })
-
-        const runOnce = async (withEffort: boolean, maxTokens: number): Promise<StreamOutcome> => {
-          let result = await readStream(call(withEffort, maxTokens), signal)
+        // 每次生成各建一个超时信号（仍继承客户端断开信号），让重试有独立预算；
+        // 超时信号不再跨重试共享，避免首流耗时把二次结果误判为 504。
+        const runOnce = async (maxTokens: number): Promise<StreamChoice> => {
+          const callSignal = AbortSignal.any([request.signal, AbortSignal.timeout(config.timeoutMs)])
+          const withEffort = effort !== undefined && effortSupported.value
+          const streamOptions = {
+            provider,
+            model,
+            ...withEffort ? { reasoningEffort: effort } : {},
+            messages,
+            system,
+            temperature: config.temperature,
+            maxTokens,
+            purpose: 'prompt-enhancer/enhance',
+            signal: callSignal,
+          }
+          let result = await readStream(llm.stream!(streamOptions), callSignal)
           // 某些模型声明不支持显式推理预算；摘掉该字段重试一次，不让配置把增强变成失败。
-          if (result.finishCode === UNSUPPORTED_EFFORT && withEffort && effort !== undefined) {
-            result = await readStream(call(false, maxTokens), signal)
+          if (result.finishCode === UNSUPPORTED_EFFORT && withEffort) {
+            effortSupported.value = false
+            const retrySignal = AbortSignal.any([request.signal, AbortSignal.timeout(config.timeoutMs)])
+            const retryOptions = { ...streamOptions, signal: retrySignal }
+            delete (retryOptions as { reasoningEffort?: unknown }).reasoningEffort
+            result = await readStream(llm.stream!(retryOptions), retrySignal)
           }
           return result
         }
 
-        let outcome = await runOnce(true, budget)
+        let outcome = await runOnce(budget)
         if (outcome.sawToolCall || outcome.finishKind === 'tool-calls') {
           throw new Error('模型请求了工具调用，提示词增强只需要纯文本；请更换模型后重试')
         }
 
-        // 输出被截断：先用更大预算重试一次；仍截断就保留已生成的内容，不再整段丢弃。
+        // 输出被截断：先用更大预算重试一次；重试失败（含超时）就保留首次已生成内容。
         let truncated = false
-        if (outcome.finishKind === 'max-tokens') {
-          if (retryBudget > budget) {
-            const retried = await runOnce(true, retryBudget)
+        if (outcome.finishKind === 'max-tokens' && retryBudget > budget) {
+          let retried: StreamChoice | undefined
+          try {
+            retried = await runOnce(retryBudget)
+          } catch {
+            retried = undefined
+          }
+          if (retried !== undefined) {
             if (retried.sawToolCall || retried.finishKind === 'tool-calls') {
               throw new Error('模型请求了工具调用，提示词增强只需要纯文本；请更换模型后重试')
             }
-            outcome = preferOutcome(outcome, retried) as StreamOutcome
+            outcome = preferOutcome(outcome, retried)
           }
-          if (outcome.finishKind === 'max-tokens') truncated = true
         }
+        if (outcome.finishKind === 'max-tokens') truncated = true
 
         if (outcome.finishKind !== undefined && outcome.finishKind !== 'stop' && outcome.finishKind !== 'max-tokens') {
           const detail = outcome.finishCode ? `（${outcome.finishCode}）` : ''
@@ -247,11 +257,11 @@ export function apply(ctx: Context, config: Config): void {
         if (enhanced === '') throw new Error('模型没有返回可用内容，请精简草稿后重试')
         return json({ enhanced, model: { provider, model }, ...(truncated ? { truncated: true } : {}) })
       } catch (error) {
-        const timedOut = signal.aborted
-        const message = timedOut
+        const aborted = error instanceof Error && error.name === 'AbortError'
+        const message = aborted
           ? '增强超时或已取消，请重试'
           : error instanceof Error ? error.message : String(error)
-        return json({ error: { code: timedOut ? 'timeout' : 'enhance-failed', message } }, timedOut ? 504 : 500)
+        return json({ error: { code: aborted ? 'timeout' : 'enhance-failed', message } }, aborted ? 504 : 500)
       }
     },
   }), 'dsh-prompt-enhancer: enhance route')
