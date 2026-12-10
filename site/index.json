@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "title": { "en": "Linus's dsh plugins", "zh": "Linus 的 dsh 插件" },
+  "description": {
+    "en": "Prompt enhancement plugin for the dsh web composer.",
+    "zh": "dsh 网页输入框的提示词增强插件。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-prompt-auto-enhancer",
+      "title": { "en": "Prompt Auto Enhancer", "zh": "提示词自动增强" },
+      "description": {
+        "en": "Adds an Enhance Prompt button to the dsh web composer. Rewrites your draft into a clearer, more specific, structured prompt with preview, edit, replace and send. Uses the harness default model and preserves the original draft.",
+        "zh": "在 dsh 网页版输入框加入「增强提示词」按钮，用当前模型把草稿改写成更清晰、具体、结构化的提示词，支持预览、编辑、替换与发送；原草稿始终保留。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4KICA8cGF0aCBkPSJNOSA2LjVoMTEuMkwyNiAxMi4zVjI3YTIuNSAyLjUgMCAwIDEtMi41IDIuNWgtMTRBMi41IDIuNSAwIDAgMSA3IDI3VjlhMi41IDIuNSAwIDAgMSAyLTIuNVoiIGZpbGw9InVybCgjZykiLz4KICA8cGF0aCBkPSJNMjAgNi41djUuOGg1LjUiIGZpbGw9IiNiZmQ0ZmYiLz4KICA8cmVjdCB4PSIxMSIgeT0iMTYiIHdpZHRoPSIxMSIgaGVpZ2h0PSIxLjYiIHJ4PSIuOCIgZmlsbD0iI2ZmZiIgZmlsbC1vcGFjaXR5PSIuOTIiLz4KICA8cmVjdCB4PSIxMSIgeT0iMjAiIHdpZHRoPSI5IiBoZWlnaHQ9IjEuNiIgcng9Ii44IiBmaWxsPSIjZmZmIiBmaWxsLW9wYWNpdHk9Ii43NSIvPgogIDxyZWN0IHg9IjExIiB5PSIyNCIgd2lkdGg9IjYiIGhlaWdodD0iMS42IiByeD0iLjgiIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iLjYiLz4KICA8cGF0aCBkPSJNMjcuNSAyLjJsMS4xIDMgMyAxLjEtMyAxLjEtMS4xIDMtMS4xLTMtMy0xLjEgMy0xLjEgMS4xLTNaIiBmaWxsPSIjZjJiNTQ0Ii8+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSI3IiB5MT0iNi41IiB4Mj0iMjYiIHkyPSIyOS41IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIHN0b3AtY29sb3I9IiM1YjhkZWYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMmY1ZmQwIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KPC9zdmc+Cg==",
+      "author": "linus-code",
+      "homepage": "https://github.com/linus-code/dsh-prompt-auto-enhancer#readme",
+      "repository": {
+        "url": "https://github.com/linus-code/dsh-prompt-auto-enhancer"
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1796871759,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/linus-code/dsh-prompt-auto-enhancer",
+            "commit": "3b118b70730665416b7dac61c77808d97eeb216d"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        }
+      ]
+    }
+  ]
+}
